@@ -14,6 +14,14 @@ Design notes that matter:
 * A dropped-out front sensor is not "clear". After a few consecutive invalid
   frames while driving forward, we stop. Code that treats -1 as infinity
   drives into things.
+
+Known blind spot, found by the fuzz suite and left in deliberately: four ToF
+sensors at 0, +-35 and 180 degrees do not cover the rear quarters (roughly
++-70 to +-110 degrees). A table corner sitting there is invisible until the
+bumper touches it. Closing that gap costs two more sensors and two more I2C
+addresses; the bumpers already stop the motion within one 100Hz tick, so the
+trade is deliberate. This is why the bumpers are load-bearing rather than a
+belt-and-braces extra -- do not omit them from the build.
 """
 
 from __future__ import annotations
@@ -74,13 +82,24 @@ class ReflexGuard:
                 f"motor stall ({tel.cur_l}mA/{tel.cur_r}mA)",
             )
 
-        if forward <= 0:
-            # Reversing or turning in place: the forward-facing hazards do not
-            # apply, and we must stay free to back out of trouble.
+        if forward < 0:
+            # Reversing. The forward hazards do not apply -- we must stay free
+            # to back out of trouble -- but reversing is not automatically
+            # safe: there is a wall behind the robot as often as in front.
+            self._blind_frames = 0
+            if tel.bump_rear:
+                return Veto(StopReason.BUMPER, "rear bumper contact")
+            if tel.tof_b != NO_READING and tel.tof_b < lim.obstacle_stop_mm:
+                return Veto(StopReason.OBSTACLE, f"obstacle {tel.tof_b}mm behind")
+            return None
+
+        if forward == 0:
+            # Turning in place. A circular footprint sweeps no new ground, so
+            # rotation is always permitted -- it is how the robot escapes.
             self._blind_frames = 0
             return None
 
-        if tel.bumped:
+        if tel.bump_front:
             side = "left" if tel.bump_left else "right"
             return Veto(StopReason.BUMPER, f"{side} bumper contact")
 

@@ -3,6 +3,10 @@ from __future__ import annotations
 import pytest
 
 from radbot.hal.protocol import (
+    BUMP_FRONT_LEFT,
+    BUMP_FRONT_RIGHT,
+    BUMP_REAR_LEFT,
+    BUMP_REAR_RIGHT,
     Ack,
     Command,
     Done,
@@ -39,7 +43,7 @@ def test_command_round_trip(cmd):
         Ack(3),
         Done(4, 812, StopReason.OBSTACLE),
         Done(5, 0, StopReason.ESTOP),
-        Telemetry(1000, 420, 1300, -1, 60, 91.25, 200, 210, 0b10),
+        Telemetry(1000, 420, 1300, -1, 850, 60, 91.25, 200, 210, 0b0010),
         Err(6, "max_ms out of range"),
     ],
 )
@@ -88,11 +92,18 @@ def test_unbounded_motion_is_unrepresentable():
 
 
 def test_telemetry_bump_decoding():
-    assert not Telemetry(0, 0, 0, 0, 0, 0.0, 0, 0, 0b00).bumped
-    assert Telemetry(0, 0, 0, 0, 0, 0.0, 0, 0, 0b01).bump_left
-    assert Telemetry(0, 0, 0, 0, 0, 0.0, 0, 0, 0b10).bump_right
-    both = Telemetry(0, 0, 0, 0, 0, 0.0, 0, 0, 0b11)
-    assert both.bump_left and both.bump_right
+    def t(mask):
+        return Telemetry(0, 0, 0, 0, 0, 0, 0.0, 0, 0, mask)
+
+    assert not t(0).bumped
+    assert t(BUMP_FRONT_LEFT).bump_front and t(BUMP_FRONT_LEFT).bump_left
+    assert t(BUMP_FRONT_RIGHT).bump_front and t(BUMP_FRONT_RIGHT).bump_right
+    assert t(BUMP_REAR_LEFT).bump_rear and t(BUMP_REAR_LEFT).bump_left
+    assert t(BUMP_REAR_RIGHT).bump_rear and t(BUMP_REAR_RIGHT).bump_right
+    # Fore and aft must stay distinguishable, or a contact would veto every
+    # direction and the robot could never free itself.
+    assert not t(BUMP_FRONT_LEFT).bump_rear
+    assert not t(BUMP_REAR_LEFT).bump_front
 
 
 def test_done_interrupted_flag():

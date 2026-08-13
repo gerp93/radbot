@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from radbot.hal.protocol import TOF_MAX_MM
+
 
 @dataclass(frozen=True)
 class FidelityProfile:
@@ -40,7 +42,7 @@ class FidelityProfile:
     tof_dropout_p: float = 0.0
     """Per-frame probability a ToF returns -1 (no valid reading). Dark and
     steeply angled surfaces do this constantly."""
-    tof_max_mm: int = 2000
+    tof_max_mm: int = TOF_MAX_MM
 
     # Link ----------------------------------------------------------------
     latency_ms_mean: float = 0.0

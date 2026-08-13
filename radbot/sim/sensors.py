@@ -25,6 +25,7 @@ TOF_MOUNTS = {
     "front": 0.0,
     "left": math.radians(35.0),
     "right": math.radians(-35.0),
+    "back": math.pi,
 }
 
 
@@ -42,7 +43,7 @@ class SensorSuite:
         ox = pose.x + math.cos(angle) * ROBOT_RADIUS_M
         oy = pose.y + math.sin(angle) * ROBOT_RADIUS_M
         max_m = self.fidelity.tof_max_mm / 1000.0
-        d = _raycast(ox, oy, angle, self.physics.world.walls, max_m)
+        d = raycast(ox, oy, angle, self.physics.world.walls, max_m)
         return int(round(d * 1000.0))
 
     def _measure(self, mount_angle: float) -> int:
@@ -61,15 +62,16 @@ class SensorSuite:
             tof_f=self._measure(TOF_MOUNTS["front"]),
             tof_l=self._measure(TOF_MOUNTS["left"]),
             tof_r=self._measure(TOF_MOUNTS["right"]),
+            tof_b=self._measure(TOF_MOUNTS["back"]),
             tof_d=self.physics.floor_distance_mm(),
             heading=self.physics.state.reported_heading_deg,
             cur_l=cur_l,
             cur_r=cur_r,
-            bump=self.physics.state.bump_mask,
+            bump=self.physics.state.bump,
         )
 
 
-def _raycast(
+def raycast(
     ox: float, oy: float, angle: float, walls: list[Segment], max_range: float
 ) -> float:
     """Distance from (ox, oy) along `angle` to the nearest wall, capped."""

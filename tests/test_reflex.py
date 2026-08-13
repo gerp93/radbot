@@ -21,7 +21,7 @@ FULL = 255
 def tel(**kw) -> Telemetry:
     """A telemetry frame that is safe unless you make it otherwise."""
     base = dict(
-        t_ms=0, tof_f=1500, tof_l=1500, tof_r=1500, tof_d=60,
+        t_ms=0, tof_f=1500, tof_l=1500, tof_r=1500, tof_b=1500, tof_d=60,
         heading=0.0, cur_l=200, cur_r=200, bump=0,
     )
     base.update(kw)

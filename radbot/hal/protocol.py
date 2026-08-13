@@ -17,7 +17,7 @@ physical robot.
   Pico -> Pi
     ACK  <seq>
     DONE <seq> <elapsed_ms> <reason>
-    TEL  <t_ms> <tof_f> <tof_l> <tof_r> <tof_d> <heading> <cur_l> <cur_r> <bump>
+    TEL  <t_ms> <tof_f> <tof_l> <tof_r> <tof_b> <tof_d> <heading> <cur_l> <cur_r> <bump>
     ERR  <seq> <message>
 """
 
@@ -30,6 +30,10 @@ from enum import Enum
 # unbounded motion, so a hung or crashed Pi cannot leave the motors running.
 MAX_COMMAND_MS = 3000
 MAX_PWM = 255
+
+TOF_MAX_MM = 2000
+"""Usable range of a VL53L1X in room lighting. Anything further reads as this
+value, so a max reading means "at least this far", never "clear to infinity"."""
 
 
 class ProtocolError(ValueError):
@@ -193,6 +197,12 @@ class Done:
         return self.reason is not StopReason.COMPLETE
 
 
+BUMP_FRONT_LEFT = 0b0001
+BUMP_FRONT_RIGHT = 0b0010
+BUMP_REAR_LEFT = 0b0100
+BUMP_REAR_RIGHT = 0b1000
+
+
 @dataclass(frozen=True)
 class Telemetry:
     """One sensor frame. Distances in mm, heading in degrees, current in mA.
@@ -200,12 +210,17 @@ class Telemetry:
     A ToF reading of -1 means the sensor did not return a valid measurement
     this frame -- dark or steeply angled surfaces do this constantly on real
     hardware, and callers must cope rather than trusting every frame.
+
+    `tof_b` faces backwards. Reversing is the one motion the forward sensors
+    cannot protect, and it is how a robot backs into furniture it has already
+    successfully avoided once.
     """
 
     t_ms: int
     tof_f: int
     tof_l: int
     tof_r: int
+    tof_b: int
     tof_d: int
     heading: float
     cur_l: int
@@ -214,17 +229,25 @@ class Telemetry:
 
     def encode(self) -> str:
         return (
-            f"TEL {self.t_ms} {self.tof_f} {self.tof_l} {self.tof_r} {self.tof_d} "
-            f"{self.heading:.2f} {self.cur_l} {self.cur_r} {self.bump}"
+            f"TEL {self.t_ms} {self.tof_f} {self.tof_l} {self.tof_r} {self.tof_b} "
+            f"{self.tof_d} {self.heading:.2f} {self.cur_l} {self.cur_r} {self.bump}"
         )
 
     @property
+    def bump_front(self) -> bool:
+        return bool(self.bump & (BUMP_FRONT_LEFT | BUMP_FRONT_RIGHT))
+
+    @property
+    def bump_rear(self) -> bool:
+        return bool(self.bump & (BUMP_REAR_LEFT | BUMP_REAR_RIGHT))
+
+    @property
     def bump_left(self) -> bool:
-        return bool(self.bump & 0b01)
+        return bool(self.bump & (BUMP_FRONT_LEFT | BUMP_REAR_LEFT))
 
     @property
     def bump_right(self) -> bool:
-        return bool(self.bump & 0b10)
+        return bool(self.bump & (BUMP_FRONT_RIGHT | BUMP_REAR_RIGHT))
 
     @property
     def bumped(self) -> bool:
@@ -261,11 +284,12 @@ def parse_response(line: str) -> Response:
                 tof_f=int(parts[2]),
                 tof_l=int(parts[3]),
                 tof_r=int(parts[4]),
-                tof_d=int(parts[5]),
-                heading=float(parts[6]),
-                cur_l=int(parts[7]),
-                cur_r=int(parts[8]),
-                bump=int(parts[9]),
+                tof_b=int(parts[5]),
+                tof_d=int(parts[6]),
+                heading=float(parts[7]),
+                cur_l=int(parts[8]),
+                cur_r=int(parts[9]),
+                bump=int(parts[10]),
             )
         if kind == "ERR":
             return Err(int(parts[1]), " ".join(parts[2:]))

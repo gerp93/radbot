@@ -12,6 +12,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from radbot.hal.protocol import (
+    BUMP_FRONT_LEFT,
+    BUMP_FRONT_RIGHT,
+    BUMP_REAR_LEFT,
+    BUMP_REAR_RIGHT,
+)
 from radbot.sim.fidelity import FidelityProfile
 from radbot.sim.world import Segment, World
 
@@ -55,8 +61,10 @@ class RobotState:
     torso: float = 0.5
     """0.0 = full left, 0.5 = centred, 1.0 = full right."""
 
-    bump_left: bool = False
-    bump_right: bool = False
+    bump: int = 0
+    """Four-quadrant bumper mask; see BUMP_* in hal.protocol. Split fore/aft
+    so a contact only vetoes motion *into* it -- otherwise a robot that has
+    touched a wall can never move again."""
     fell: bool = False
     collisions: int = 0
 
@@ -66,8 +74,8 @@ class RobotState:
     trail: list[tuple[float, float]] = field(default_factory=list)
 
     @property
-    def bump_mask(self) -> int:
-        return (0b01 if self.bump_left else 0) | (0b10 if self.bump_right else 0)
+    def in_contact(self) -> bool:
+        return bool(self.bump)
 
 
 class Physics:
@@ -168,7 +176,7 @@ class Physics:
         s = self.state
         hit = _nearest_contact(s.pose.x, s.pose.y, ROBOT_RADIUS_M, self.world.walls)
         if hit is None:
-            s.bump_left = s.bump_right = False
+            s.bump = 0
             return
 
         # Refuse the move entirely; a toy tank track does not slide along a wall.
@@ -177,10 +185,15 @@ class Physics:
                       - previous.heading)
         s.pose = previous
         s.speed_l = s.speed_r = 0.0
-        if not (s.bump_left or s.bump_right):
+        if not s.bump:
             s.collisions += 1
-        s.bump_left = angle >= 0
-        s.bump_right = angle < 0
+
+        front = abs(angle) < math.pi / 2
+        left = angle >= 0
+        if front:
+            s.bump = BUMP_FRONT_LEFT if left else BUMP_FRONT_RIGHT
+        else:
+            s.bump = BUMP_REAR_LEFT if left else BUMP_REAR_RIGHT
 
     def _check_fall(self) -> None:
         for cliff in self.world.cliffs:
@@ -205,7 +218,7 @@ class Physics:
         out = []
         for speed in (s.speed_l, s.speed_r):
             base = 120 + int(abs(speed) / MAX_SPEED_MS * 380)
-            if (s.bump_left or s.bump_right) and abs(speed) > 1e-6:
+            if s.in_contact and abs(speed) > 1e-6:
                 base += 1400
             out.append(base)
         return out[0], out[1]
