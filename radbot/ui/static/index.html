@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAD</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #fff; --ink: #1a1a1a; --muted: #6b6b6b;
+    --line: #d8d8d4; --accent: #b4472a; --ok: #2f7d4f; --warn: #b8860b;
+    --wall: #3a3a38; --cliff: #c0392b; --region: #e8e6e0; --trail: #7aa7c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16171a; --panel: #1e2024; --ink: #e8e8e6; --muted: #9a9a96;
+      --line: #33363c; --accent: #e8734a; --ok: #5cbd85; --warn: #d9a441;
+      --wall: #b8b8b4; --cliff: #e05a4a; --region: #24262b; --trail: #5b8fb0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    height: 100vh; display: grid; grid-template-columns: 1fr 400px;
+  }
+  @media (max-width: 900px) { body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } }
+
+  .stage { position: relative; display: flex; flex-direction: column; min-width: 0; }
+  canvas { flex: 1; width: 100%; min-height: 0; }
+
+  .hud {
+    position: absolute; top: 12px; left: 12px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+    font-variant-numeric: tabular-nums; font-size: 12px; min-width: 190px;
+  }
+  .hud div { display: flex; justify-content: space-between; gap: 14px; }
+  .hud b { font-weight: 600; }
+  .bad { color: var(--cliff); } .good { color: var(--ok); }
+
+  .side {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .side h2 {
+    margin: 0; padding: 12px 14px 10px; font-size: 12px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line);
+  }
+  #log { flex: 1; overflow-y: auto; padding: 10px 14px; min-height: 0; }
+  .step { margin-bottom: 8px; padding-left: 10px; border-left: 2px solid var(--line); }
+  .step.action { border-left-color: var(--accent); font-family: ui-monospace, monospace; font-size: 12px; }
+  .step.observation { color: var(--muted); font-size: 12px; }
+  .step.thought { font-style: italic; }
+  .step.said { border-left-color: var(--ok); color: var(--ok); font-weight: 500; }
+
+  .controls { padding: 12px 14px; border-top: 1px solid var(--line); }
+  .row { display: flex; gap: 6px; margin-bottom: 8px; }
+  input, button, select {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+  }
+  input { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .pad button { padding: 9px 0; }
+  .pad .spacer { visibility: hidden; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <canvas id="view"></canvas>
+  <div class="hud" id="hud"></div>
+</div>
+
+<div class="side">
+  <h2>Transcript</h2>
+  <div id="log"></div>
+  <div class="controls">
+    <div class="row">
+      <input id="say" placeholder="Tell the robot something..." autocomplete="off">
+      <button id="send">Send</button>
+    </div>
+    <div class="pad">
+      <span class="spacer"></span>
+      <button data-teleop="forward">&uarr;</button>
+      <span class="spacer"></span>
+      <button data-teleop="left">&larr;</button>
+      <button data-teleop="stop">stop</button>
+      <button data-teleop="right">&rarr;</button>
+      <span class="spacer"></span>
+      <button data-teleop="back">&darr;</button>
+      <span class="spacer"></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button data-teleop="arm_up">arms up</button>
+      <button data-teleop="arm_down">arms down</button>
+      <button data-teleop="grip_close">grip</button>
+      <button data-teleop="grip_open">release</button>
+    </div>
+    <div class="row">
+      <select id="speed">
+        <option value="1">1x realtime</option>
+        <option value="4">4x</option>
+        <option value="0">as fast as possible</option>
+      </select>
+      <button id="reset">Reset</button>
+    </div>
+    <div class="muted">The robot only speaks when it calls <code>say</code>.</div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const log = document.getElementById("log");
+const hud = document.getElementById("hud");
+
+let world = null, state = null, seenSteps = 0, seenSpoken = 0;
+
+const ws = new WebSocket(`ws://${location.host}/ws`);
+ws.onmessage = (e) => {
+  const msg = JSON.parse(e.data);
+  if (msg.type === "world") { world = msg.data; resize(); }
+  else if (msg.type === "state") { state = msg.data; updateSide(); }
+  draw();
+};
+
+function css(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = r.width * dpr; canvas.height = r.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener("resize", resize);
+
+function transform() {
+  const b = world.bounds;
+  const r = canvas.getBoundingClientRect();
+  const pad = 28;
+  const scale = Math.min((r.width - pad * 2) / b.w, (r.height - pad * 2) / b.h);
+  return {
+    scale,
+    ox: (r.width - b.w * scale) / 2,
+    oy: (r.height - b.h * scale) / 2,
+    // Screen y grows downward; world y grows north.
+    X: (x) => (r.width - b.w * scale) / 2 + (x - b.x) * scale,
+    Y: (y) => (r.height - b.h * scale) / 2 + (b.h - (y - b.y)) * scale,
+  };
+}
+
+function draw() {
+  if (!world) return;
+  const r = canvas.getBoundingClientRect();
+  const t = transform();
+  ctx.clearRect(0, 0, r.width, r.height);
+
+  // Regions
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  for (const [name, q] of Object.entries(world.regions || {})) {
+    ctx.fillStyle = css("--region");
+    ctx.fillRect(t.X(q.x), t.Y(q.y + q.h), q.w * t.scale, q.h * t.scale);
+    ctx.fillStyle = css("--muted");
+    ctx.fillText(name, t.X(q.x) + 6, t.Y(q.y + q.h) + 15);
+  }
+
+  // Cliffs
+  for (const c of world.cliffs || []) {
+    ctx.fillStyle = css("--cliff"); ctx.globalAlpha = 0.22;
+    ctx.fillRect(t.X(c.x), t.Y(c.y + c.h), c.w * t.scale, c.h * t.scale);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = css("--cliff"); ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+    ctx.strokeRect(t.X(c.x), t.Y(c.y + c.h), c.w * t.scale, c.h * t.scale);
+    ctx.setLineDash([]);
+    ctx.fillStyle = css("--cliff");
+    ctx.fillText(c.label || "drop", t.X(c.x) + 6, t.Y(c.y + c.h) + 15);
+  }
+
+  // Walls
+  ctx.strokeStyle = css("--wall"); ctx.lineWidth = 2.5; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const [x1, y1, x2, y2] of world.walls) {
+    ctx.moveTo(t.X(x1), t.Y(y1)); ctx.lineTo(t.X(x2), t.Y(y2));
+  }
+  ctx.stroke();
+
+  // Objects
+  for (const [name, [ox, oy]] of Object.entries(world.objects || {})) {
+    ctx.fillStyle = css("--warn");
+    ctx.beginPath(); ctx.arc(t.X(ox), t.Y(oy), 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = css("--muted");
+    ctx.fillText(name, t.X(ox) + 9, t.Y(oy) + 4);
+  }
+
+  if (!state) return;
+
+  // Trail
+  if (state.trail.length > 1) {
+    ctx.strokeStyle = css("--trail"); ctx.lineWidth = 1.5; ctx.globalAlpha = .8;
+    ctx.beginPath();
+    state.trail.forEach(([x, y], i) =>
+      i ? ctx.lineTo(t.X(x), t.Y(y)) : ctx.moveTo(t.X(x), t.Y(y)));
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+
+  const p = state.pose;
+  const px = t.X(p.x), py = t.Y(p.y);
+  const heading = -p.heading_deg * Math.PI / 180;   // screen y is flipped
+
+  // Sensor rays
+  ctx.lineWidth = 1;
+  for (const ray of state.rays) {
+    const a = heading - ray.angle_deg * Math.PI / 180;
+    const d = (ray.mm / 1000) * t.scale;
+    const saturated = ray.mm >= 2000;
+    ctx.strokeStyle = saturated ? css("--line") : css("--accent");
+    ctx.globalAlpha = saturated ? .35 : .65;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px + Math.cos(a) * d, py + Math.sin(a) * d);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // Robot
+  const radius = 0.14 * t.scale;
+  ctx.fillStyle = css("--panel");
+  ctx.strokeStyle = state.truth.fell ? css("--cliff") : css("--ink");
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = css("--accent"); ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(px + Math.cos(heading) * radius, py + Math.sin(heading) * radius);
+  ctx.stroke();
+}
+
+function mm(v) {
+  if (v === null || v === undefined) return "--";
+  if (v < 0) return "unknown";
+  if (v >= 2000) return "2m+";
+  return (v / 10).toFixed(0) + "cm";
+}
+
+function updateSide() {
+  const s = state, tel = s.telemetry || {};
+  const drift = Math.abs(((s.pose.believed_heading_deg - s.pose.heading_deg + 180) % 360 + 360) % 360 - 180);
+  hud.innerHTML = `
+    <div><span>position</span><b>${s.pose.x.toFixed(2)}, ${s.pose.y.toFixed(2)}</b></div>
+    <div><span>facing (true)</span><b>${s.pose.heading_deg.toFixed(0)}&deg;</b></div>
+    <div><span>believes</span><b>${s.pose.believed_heading_deg.toFixed(0)}&deg;</b></div>
+    <div><span>gyro drift</span><b class="${drift > 15 ? 'bad' : ''}">${drift.toFixed(0)}&deg;</b></div>
+    <div><span>front</span><b>${mm(tel.front)}</b></div>
+    <div><span>left / right</span><b>${mm(tel.left)} / ${mm(tel.right)}</b></div>
+    <div><span>behind</span><b>${mm(tel.back)}</b></div>
+    <div><span>contacts</span><b class="${s.truth.collisions ? 'bad' : 'good'}">${s.truth.collisions}</b></div>
+    <div><span>fell</span><b class="${s.truth.fell ? 'bad' : 'good'}">${s.truth.fell ? "YES" : "no"}</b></div>
+    <div><span>sim clock</span><b>${s.truth.sim_time_s.toFixed(1)}s</b></div>`;
+
+  for (const step of s.transcript.slice(seenSteps)) {
+    const el = document.createElement("div");
+    el.className = "step " + step.kind;
+    el.textContent = step.text;
+    log.appendChild(el);
+  }
+  if (s.transcript.length > seenSteps) { seenSteps = s.transcript.length; }
+
+  for (const line of s.spoken.slice(seenSpoken)) {
+    const el = document.createElement("div");
+    el.className = "step said";
+    el.textContent = "“" + line + "”";
+    log.appendChild(el);
+  }
+  seenSpoken = s.spoken.length;
+
+  log.scrollTop = log.scrollHeight;
+  document.getElementById("send").disabled = s.busy;
+}
+
+function send(obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+document.getElementById("send").onclick = () => {
+  const box = document.getElementById("say");
+  if (box.value.trim()) { send({ type: "say", text: box.value }); box.value = ""; }
+};
+document.getElementById("say").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") document.getElementById("send").click();
+});
+document.getElementById("reset").onclick = () => {
+  send({ type: "reset" }); log.innerHTML = ""; seenSteps = 0; seenSpoken = 0;
+};
+document.getElementById("speed").onchange = (e) =>
+  send({ type: "speed", value: parseFloat(e.target.value) });
+
+for (const b of document.querySelectorAll("[data-teleop]")) {
+  b.onclick = () => send({ type: "teleop", action: b.dataset.teleop });
+}
+document.addEventListener("keydown", (e) => {
+  if (document.activeElement.tagName === "INPUT") return;
+  const keys = { ArrowUp: "forward", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right", " ": "stop" };
+  if (keys[e.key]) { e.preventDefault(); send({ type: "teleop", action: keys[e.key] }); }
+});
+
+resize();
+</script>
+</body>
+</html>

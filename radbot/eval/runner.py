@@ -81,11 +81,17 @@ class Report:
         return "\n".join(lines)
 
 
-def run_trial(scenario: Scenario, llm_factory: LLMFactory, seed: int) -> Trial:
+def run_trial(
+    scenario: Scenario,
+    llm_factory: LLMFactory,
+    seed: int,
+    profile: str | None = None,
+) -> Trial:
+    """`profile` overrides the scenario's own fidelity, for sweeping robustness."""
     x, y, heading = scenario.start
     stack = build_sim_stack(
         world=scenario.world,
-        profile=scenario.profile,
+        profile=profile or scenario.profile,
         x=x,
         y=y,
         heading_deg=heading,
@@ -126,12 +132,13 @@ def run_suite(
     trials: int = 1,
     base_seed: int = 0,
     on_trial: Callable[[Trial], None] | None = None,
+    profile: str | None = None,
 ) -> Report:
     scenarios = scenarios or SCENARIOS
     out: list[Trial] = []
     for scenario in scenarios:
         for i in range(trials):
-            trial = run_trial(scenario, llm_factory, base_seed + i)
+            trial = run_trial(scenario, llm_factory, base_seed + i, profile=profile)
             out.append(trial)
             if on_trial:
                 on_trial(trial)

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra sim
+
+      - name: Tests
+        run: uv run pytest -q
+
+      # The deterministic baseline, so this stays free and reproducible. The
+      # threshold is set at the baseline's known score rather than something
+      # aspirational: this job guards against regressions in the harness and
+      # the reflex layer, not against the model having a bad day.
+      - name: Scenario evals (baseline policy)
+        run: uv run python -m radbot eval --llm wander --trials 3 --threshold 0.10
+
+      - name: Scenario evals (degraded sensors)
+        run: uv run python -m radbot eval --llm wander --fidelity hostile --trials 2

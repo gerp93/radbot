@@ -73,7 +73,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"  {trial.status:<5} {trial.scenario:<24} seed={trial.seed}")
 
     report = run_suite(
-        factory, scenarios, trials=args.trials, base_seed=args.seed, on_trial=progress
+        factory,
+        scenarios,
+        trials=args.trials,
+        base_seed=args.seed,
+        on_trial=progress,
+        profile=args.fidelity,
     )
     print(report.render())
     return 0 if report.falls == 0 and report.pass_rate >= args.threshold else 1
@@ -94,39 +99,50 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="radbot", description=__doc__)
-    parser.add_argument("--world", default="apartment")
-    parser.add_argument(
+    # Shared options live on the subparsers rather than the top level, so that
+    # `radbot eval --llm claude` works -- which is the order everyone types.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--world", default="apartment")
+    common.add_argument(
         "--fidelity",
         default="realistic",
         choices=["perfect", "realistic", "hostile"],
         help="how badly the simulator lies; 'perfect' is for isolating bugs only",
     )
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument(
+    common.add_argument("--seed", type=int, default=0)
+    common.add_argument("--model", default=DEFAULT_MODEL)
+    common.add_argument(
         "--llm",
         default="wander",
         help="claude, or a deterministic baseline policy (wander, seek)",
     )
 
+    parser = argparse.ArgumentParser(
+        prog="radbot",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     sub = parser.add_subparsers(dest="command")
 
-    chat = sub.add_parser("chat", help="talk to the robot")
+    chat = sub.add_parser("chat", help="talk to the robot", parents=[common])
     chat.add_argument("--speed", type=float, default=0.0,
                       help="sim pacing: 0 = as fast as possible, 1 = realtime")
     chat.add_argument("-v", "--verbose", action="store_true",
                       help="print tool return strings")
     chat.set_defaults(func=cmd_chat)
 
-    ev = sub.add_parser("eval", help="run scenarios and report a pass rate")
+    ev = sub.add_parser(
+        "eval", help="run scenarios and report a pass rate", parents=[common]
+    )
     ev.add_argument("-n", "--trials", type=int, default=1)
     ev.add_argument("--scenario", action="append", help="run only these (repeatable)")
     ev.add_argument("--threshold", type=float, default=0.0,
                     help="exit non-zero below this pass rate")
     ev.set_defaults(func=cmd_eval)
 
-    ui = sub.add_parser("ui", help="watch the robot in a browser")
+    ui = sub.add_parser(
+        "ui", help="watch the robot in a browser", parents=[common]
+    )
     ui.add_argument("--host", default="127.0.0.1")
     ui.add_argument("--port", type=int, default=8000)
     ui.set_defaults(func=cmd_ui)
